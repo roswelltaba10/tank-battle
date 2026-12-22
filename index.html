@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Mini Tank Battle</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;background:#33691e;touch-action:none;user-select:none}
+canvas{display:block}
+.scr{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:14px;background:linear-gradient(135deg,#1b5e20,#558b2f);color:#fff;text-align:center;padding:16px;box-sizing:border-box;overflow:auto;touch-action:pan-y}
+.hide{display:none!important}
+h1{margin:0;font-size:clamp(28px,7vw,52px);text-shadow:0 3px 0 #0006}
+input,select{font-size:18px;padding:10px 14px;border-radius:10px;border:0;text-align:center;user-select:text}
+button.go{font-size:20px;font-weight:700;padding:12px 32px;border:0;border-radius:12px;background:#fdd835;color:#333;cursor:pointer}
+button.go:disabled{opacity:.5;cursor:default}
+#sw{display:flex;gap:10px}.sw{width:44px;height:44px;border-radius:50%;border:4px solid #fff5;cursor:pointer}.sw.on{border-color:#fff;transform:scale(1.15)}
+small{opacity:.85}
+#pl{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:720px}
+.chip{padding:6px 14px;border-radius:20px;background:#0005;border:3px solid;font-weight:700}
+.row{display:flex;gap:16px;justify-content:center;font-size:20px;margin:3px}
+#err{color:#ffeb3b;font-weight:700;max-width:520px}
+#tc{position:fixed;left:0;right:0;bottom:14px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 16px;pointer-events:none}
+#tc div{pointer-events:auto}
+.pad{display:grid;grid-template-columns:repeat(3,60px);grid-template-rows:repeat(2,60px);gap:6px}
+.b{background:#0005;border:2px solid #fff8;border-radius:14px;color:#fff;font-size:26px;display:flex;align-items:center;justify-content:center}
+#fire{width:96px;height:96px;border-radius:50%;background:#e53935aa;font-size:18px;font-weight:700}
+</style></head><body>
+<canvas id="c"></canvas>
+
+<div id="welcome" class="scr">
+  <h1>MINI TANK BATTLE</h1><div>Corporate Edition</div>
+  <input id="nm" maxlength="20" placeholder="Your player name">
+  <div id="sw"></div>
+  <button class="go" id="join" disabled>CONNECTING…</button>
+  <div id="err"></div>
+  <small>WASD / Arrows = move &bull; Space = shoot</small>
+</div>
+
+<div id="lobby" class="scr hide">
+  <h1>LOBBY</h1>
+  <div id="lmsg"></div>
+  <div id="pl"></div>
+  <div id="hc" class="hide">
+    <label>Bots: <select id="nb"><option value="0">0</option><option value="4" selected>4</option><option value="9">9</option><option value="19">19</option><option value="39">39</option></select></label>
+    <label>Minutes: <select id="mi"><option value="1">1</option><option value="3">3</option><option value="5">5</option><option value="10" selected>10</option></select></label>
+    <p><button class="go" id="startb">START GAME</button></p>
+  </div>
+</div>
+
+<div id="results" class="scr hide">
+  <h1>🏆 Time's up!</h1><div id="rl"></div>
+  <button class="go" id="again">BACK TO LOBBY</button>
+  <small id="rwait">Waiting for the host…</small>
+</div>
+
+<div id="tc" class="hide">
+  <div class="pad"><span></span><span class="b" data-k="ArrowUp">▲</span><span></span><span class="b" data-k="ArrowLeft">◀</span><span class="b" data-k="ArrowDown">▼</span><span class="b" data-k="ArrowRight">▶</span></div>
+  <div><span class="b" id="fire" data-k=" ">FIRE</span></div>
+</div>
+
+<script>
+const firebaseConfig={
+ apiKey:"AIzaSyCQla_DBhG425wMczz_WmZzQasDgFFN7LQ",
+ authDomain:"tank-battle-f.firebaseapp.com",
+ databaseURL:"https://tank-battle-f-default-rtdb.asia-southeast1.firebasedatabase.app",
+ projectId:"tank-battle-f",
+ storageBucket:"tank-battle-f.firebasestorage.app",
+ messagingSenderId:"170606688720",
+ appId:"1:170606688720:web:14657ebfbbd2c22207e1d5"
+};
+const $=id=>document.getElementById(id),cv=$('c'),cx=cv.getContext('2d');
+const COL={Red:'#e53935',Blue:'#1e88e5',Green:'#43a047',Yellow:'#fdd835',Purple:'#8e24aa',Orange:'#fb8c00'};
+let sel='Red',keys={},G=null,last=0;
+let F,db,uid,joined=false,isHost=false,connected=false,players={},inputs={},game=null,snapData=null,sentInput=0,sendT=0;
+
+Object.keys(COL).forEach(n=>{const b=document.createElement('div');b.className='sw'+(n==sel?' on':'');b.style.background=COL[n];b.title=n;
+ b.onclick=()=>{sel=n;[...$('sw').children].forEach(x=>x.classList.remove('on'));b.classList.add('on')};$('sw').appendChild(b)});
+const rs=()=>{cv.width=innerWidth;cv.height=innerHeight};addEventListener('resize',rs);rs();
+
+// ---- controls ----
+const kn=e=>e.key.length==1?e.key.toLowerCase():e.key;
+addEventListener('keydown',e=>{if(e.target&&e.target.tagName=='INPUT')return;
+ if(G&&(e.key==' '||e.key.startsWith('Arrow')))e.preventDefault();keys[kn(e)]=1;sendInput()});
+addEventListener('keyup',e=>{keys[kn(e)]=0;sendInput()});
+addEventListener('blur',()=>{keys={};sendInput()});
+document.querySelectorAll('[data-k]').forEach(b=>{const k=b.dataset.k;
+ b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=1;sendInput()});
+ ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{keys[k]=0;sendInput()}))});
+const bits=()=>(keys.w||keys.ArrowUp?1:0)|(keys.s||keys.ArrowDown?2:0)|(keys.a||keys.ArrowLeft?4:0)|(keys.d||keys.ArrowRight?8:0)|(keys[' ']?16:0);
+function sendInput(){if(!G||isHost||G.over)return;const v=bits();if(v===sentInput)return;sentInput=v;
+ F.set(F.ref(db,'input/'+uid),v).catch(fail)}
+
+const fail=e=>{$('err').textContent='Error: '+(e&&e.message||e);console.error(e)};
+
+// ---- map ----
+const size=n=>n<=5?[1200,800]:n<=10?[1800,1200]:n<=20?[2600,1700]:[3600,2400];
+const free=(x,y,r)=>!G.walls.some(w=>{const a=Math.max(w.x,Math.min(x,w.x+w.w))-x,b=Math.max(w.y,Math.min(y,w.y+w.h))-y;return a*a+b*b<r*r});
+function spawn(){for(let i=0;i<60;i++){const x=60+Math.random()*(G.W-120),y=60+Math.random()*(G.H-120);
+ if(free(x,y,45)&&G.tanks.every(t=>!t.alive||Math.hypot(t.x-x,t.y-y)>(i<40?300:100)))return[x,y]}return[G.W/2,G.H/2]}
+function genWalls(){const n=Math.round(G.W*G.H/70000);let i=0,k=0;
+ while(i<n&&k++<900){const w=Math.round(60+Math.random()*100),h=Math.round(50+Math.random()*90),x=Math.round(Math.random()*(G.W-w)),y=Math.round(Math.random()*(G.H-h));
+  if(!G.walls.some(o=>x<o.x+o.w+80&&x+w+80>o.x&&y<o.y+o.h+80&&y+h+80>o.y)){G.walls.push({x,y,w,h});i++}}}
+const blank=(u,name,color,bot)=>({u,name,color,bot,x:0,y:0,a:0,lives:3,score:0,deaths:0,alive:false,gone:false,cd:0,inv:0,rt:0,turn:0,px:0,py:0,pt:0});
+const place=t=>{const[x,y]=spawn();Object.assign(t,{x,y,a:Math.random()*6.28,lives:3,alive:true,inv:1.5})};
+
+// ---- host: start / snapshot / end ----
+function startGame(){if(!isHost)return;
+ const humans=Object.entries(players);if(!humans.length)return;
+ const nb=Math.max(0,Math.min(+$('nb').value,60-humans.length)),dur=(+$('mi').value||10)*60;
+ const[W,H]=size(humans.length+nb),id=Date.now();
+ G={id,W,H,walls:[],tanks:[],bullets:[],fx:[],t:0,dur,over:false};genWalls();
+ humans.slice(0,60).forEach(([u,p])=>G.tanks.push(blank(u,p.n,p.c,false)));
+ const cols=Object.values(COL);for(let i=0;i<nb;i++)G.tanks.push(blank('bot'+i,'Bot '+(i+1),cols[i%6],true));
+ G.tanks.forEach(place);G.me=G.tanks.find(t=>t.u===uid);
+ inputs={};sendT=0;F.remove(F.ref(db,'input')).catch(fail);
+ sendSnap();
+ F.set(F.ref(db,'room/game'),{st:'playing',id,W,H,dur,walls:JSON.stringify(G.walls),
+  roster:JSON.stringify(G.tanks.map(t=>[t.u,t.name,t.color,t.bot?1:0]))}).catch(fail);
+ show(null)}
+const R=Math.round;
+function sendSnap(){
+ F.set(F.ref(db,'snap'),JSON.stringify({id:G.id,t:+G.t.toFixed(2),
+  k:G.tanks.map(t=>[R(t.x),R(t.y),R(t.a*100),t.lives,(t.alive?1:0)|(t.inv>0?2:0)|(t.gone?4:0),t.score,t.deaths,Math.max(0,Math.ceil(t.rt))]),
+  b:G.bullets.map(b=>[R(b.x),R(b.y),R(b.vx),R(b.vy)])})).catch(fail)}
+function hostEnd(){G.over=true;sendSnap();F.set(F.ref(db,'room/game/st'),'over').catch(fail);showResults()}
+
+// ---- AI ----
+function ai(t,dt){let tg=null,d=1e9;for(const o of G.tanks)if(o!==t&&o.alive){const e=Math.hypot(o.x-t.x,o.y-t.y);if(e<d){d=e;tg=o}}
+ t.pt+=dt;if(t.pt>.5){if(Math.hypot(t.x-t.px,t.y-t.py)<15)t.turn=.7;t.px=t.x;t.py=t.y;t.pt=0}
+ if(t.turn>0){t.turn-=dt;return{b:t.turn>.35,r:1}}
+ if(!tg)return{};let df=Math.atan2(tg.y-t.y,tg.x-t.x)-t.a;df=Math.atan2(Math.sin(df),Math.cos(df));
+ return{l:df<-.08,r:df>.08,f:Math.abs(df)<1&&d>160,s:Math.abs(df)<.15&&d<560}}
+
+// ---- simulation (host only) ----
+const boom=(x,y,n)=>{for(let i=0;i<n;i++){const a=Math.random()*6.28,s=40+Math.random()*160;G.fx.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:.5})}};
+function hit(t,o){t.lives--;boom(t.x,t.y,8);if(t.lives<=0){t.alive=false;t.deaths++;t.rt=3;o.score++;boom(t.x,t.y,26)}}
+const unbits=v=>({f:v&1,b:v&2,l:v&4,r:v&8,s:v&16});
+function upd(dt){G.t+=dt;if(G.t>=G.dur)return hostEnd();
+ for(const t of G.tanks){
+  if(!t.bot&&!players[t.u]){t.gone=true;t.alive=false}
+  if(t.gone)continue;
+  if(!t.alive){t.rt-=dt;if(t.rt<=0)place(t);continue}
+  t.cd-=dt;t.inv-=dt;
+  const I=t.bot?ai(t,dt):unbits(t.u===uid?bits():inputs[t.u]|0);
+  if(I.l)t.a-=3*dt;if(I.r)t.a+=3*dt;
+  const sp=(I.f?1:I.b?-.6:0)*170*dt;
+  if(sp){const nx=t.x+Math.cos(t.a)*sp,ny=t.y+Math.sin(t.a)*sp;
+   if(free(nx,t.y,22)&&nx>22&&nx<G.W-22)t.x=nx;if(free(t.x,ny,22)&&ny>22&&ny<G.H-22)t.y=ny}
+  if(I.s&&t.cd<=0){t.cd=.55;G.bullets.push({x:t.x+Math.cos(t.a)*34,y:t.y+Math.sin(t.a)*34,vx:Math.cos(t.a)*520,vy:Math.sin(t.a)*520,o:t,l:1.3})}
+ }
+ for(let i=G.bullets.length-1;i>=0;i--){const b=G.bullets[i];b.x+=b.vx*dt;b.y+=b.vy*dt;b.l-=dt;
+  let dead=b.l<=0||b.x<0||b.y<0||b.x>G.W||b.y>G.H||!free(b.x,b.y,3);
+  if(!dead)for(const t of G.tanks)if(t.alive&&t!==b.o&&t.inv<=0&&Math.hypot(t.x-b.x,t.y-b.y)<26){dead=true;hit(t,b.o);break}
+  if(dead){boom(b.x,b.y,5);G.bullets.splice(i,1)}}
+}
+function hostTick(dt){if(!G||!isHost||G.over)return;upd(dt);if(G.over)return;
+ sendT+=dt;if(sendT>=.1){sendT=0;sendSnap()}}
+
+// ---- guest: apply snapshot ----
+function applySnap(){if(!G||isHost||!snapData||snapData.id!==G.id)return;const s=snapData;G.t=s.t;
+ s.k.forEach((v,i)=>{const t=G.tanks[i];if(!t)return;const[x,y,a,lives,fl,score,deaths,rt]=v,alive=!!(fl&1);
+  if(t.alive&&(lives<t.lives||!alive))boom(t.tx,t.ty,alive?8:26);
+  if(!t.alive||!alive||Math.hypot(x-t.x,y-t.y)>200){t.x=x;t.y=y;t.a=a/100}
+  Object.assign(t,{tx:x,ty:y,ta:a/100,lives,alive,inv:fl&2?1:0,gone:!!(fl&4),score,deaths,rt})});
+ G.bullets=(s.b||[]).map(([x,y,vx,vy])=>({x,y,vx,vy}))}
+function smooth(dt){const k=Math.min(1,dt*14);G.t+=dt;
+ for(const t of G.tanks){if(!t.alive)continue;t.x+=(t.tx-t.x)*k;t.y+=(t.ty-t.y)*k;t.a+=Math.atan2(Math.sin(t.ta-t.a),Math.cos(t.ta-t.a))*k}
+ for(const b of G.bullets){b.x+=b.vx*dt;b.y+=b.vy*dt}}
+
+// ---- screens ----
+function show(id){for(const s of['welcome','lobby','results'])$(s).classList.toggle('hide',s!==id);
+ $('tc').classList.toggle('hide',!!id||!matchMedia('(pointer:coarse)').matches)}
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+function lobbyUI(){const list=Object.values(players);
+ $('pl').replaceChildren(...list.map(p=>{const c=el('span','chip',p.n);c.style.borderColor=p.c;return c}));
+ $('hc').classList.toggle('hide',!isHost);
+ const busy=game&&game.st==='playing';
+ $('lmsg').textContent=busy?'May laro pa. Makakasali ka sa susunod na round.':
+  list.length+' player(s). '+(isHost?'Ikaw ang host. Pindutin ang START kapag kumpleto na.':'Hintayin ang host na mag-start.')}
+function showResults(){const r=[...G.tanks].sort((a,b)=>b.score-a.score);
+ const rows=r.slice(0,3).map((t,i)=>{const d=el('div','row',['🥇','🥈','🥉'][i]+' '),b=el('b',null,t.name);b.style.color=t.color;d.append(b,' — '+t.score+' kills');return d});
+ if(G.me)rows.push(el('small',null,`You: #${r.indexOf(G.me)+1} of ${r.length} • ${G.me.score} kills • ${G.me.deaths} deaths`));
+ $('rl').replaceChildren(...rows);
+ $('again').classList.toggle('hide',!isHost);$('rwait').classList.toggle('hide',isHost);
+ show('results')}
+function route(){if(!joined)return;const st=game&&game.st;
+ if(st==='playing'||st==='over'){
+  if(!G||G.id!==game.id){
+   const roster=JSON.parse(game.roster);
+   if(st==='over'||!roster.some(r=>r[0]===uid)){G=null;show('lobby');return lobbyUI()}
+   G={id:game.id,W:game.W,H:game.H,dur:game.dur,walls:JSON.parse(game.walls),bullets:[],fx:[],t:0,over:false,
+    tanks:roster.map(([u,n,c,b])=>blank(u,n,c,!!b))};
+   G.me=G.tanks.find(t=>t.u===uid);sentInput=0;applySnap();show(null);sendInput()}
+  if(st==='over'){if(!isHost)applySnap();G.over=true;showResults()}
+  return}
+ G=null;show('lobby');lobbyUI()}
+
+// ---- firebase ----
+const setMe=()=>{const p={n:($('nm').value.trim()||'Player').slice(0,20),c:COL[sel]};
+ F.onDisconnect(F.ref(db,'players/'+uid)).remove();F.onDisconnect(F.ref(db,'input/'+uid)).remove();
+ F.set(F.ref(db,'players/'+uid),p).catch(fail)};
+function claimHost(){if(!joined||!connected)return;
+ F.runTransaction(F.ref(db,'room/host'),cur=>cur===null?uid:undefined,{applyLocally:false}).catch(fail)}
+function onHost(h){
+ if(h===uid){if(!isHost){isHost=true;G=null;inputs={};
+   F.onDisconnect(F.ref(db,'room/host')).remove();
+   F.remove(F.ref(db,'snap')).catch(fail);F.remove(F.ref(db,'input')).catch(fail);
+   F.set(F.ref(db,'room/game'),{st:'lobby'}).catch(fail);route()}}
+ else{if(isHost){isHost=false;G=null;route()}if(h===null)claimHost()}
+ if(joined&&!G)lobbyUI()}
+function join(){if(!uid||joined)return;joined=true;show('lobby');setMe();
+ F.onValue(F.ref(db,'players'),s=>{players=s.val()||{};if(!G&&joined)lobbyUI()},fail);
+ F.onValue(F.ref(db,'input'),s=>{inputs=s.val()||{}},fail);
+ F.onValue(F.ref(db,'room/host'),s=>onHost(s.val()),fail);
+ F.onValue(F.ref(db,'snap'),s=>{const v=s.val();if(!v)return;snapData=JSON.parse(v);applySnap()},fail);
+ F.onValue(F.ref(db,'room/game'),s=>{game=s.val();route()},fail);
+ F.onValue(F.ref(db,'.info/connected'),s=>{const was=connected;connected=!!s.val();
+  if(connected&&!was){setMe();F.get(F.ref(db,'room/host')).then(x=>{if(x.val()===null)claimHost()}).catch(fail)}})}
+$('join').onclick=join;
+$('startb').onclick=startGame;
+$('again').onclick=()=>{if(isHost)F.set(F.ref(db,'room/game'),{st:'lobby'}).catch(fail)};
+
+async function init(){
+ try{
+  const base='https://www.gstatic.com/firebasejs/10.14.1/firebase-';
+  const[A,U,D]=await Promise.all([import(base+'app.js'),import(base+'auth.js'),import(base+'database.js')]);
+  F=D;const app=A.initializeApp(firebaseConfig),auth=U.getAuth(app);
+  // one identity per tab: two tabs = two players, and a refresh keeps the same one
+  await U.setPersistence(auth,U.browserSessionPersistence);
+  uid=(await U.signInAnonymously(auth)).user.uid;
+  db=D.getDatabase(app);
+  $('join').disabled=false;$('join').textContent='JOIN BATTLE';
+ }catch(e){
+  $('join').textContent='NOT CONNECTED';
+  fail(/admin-restricted|operation-not-allowed/.test(e.code)?'Enable Anonymous sign-in in Firebase → Authentication.':e)}
+}
+
+// ---- rendering ----
+function draw(){const vw=cv.width,vh=cv.height,m=G.me;
+ cx.fillStyle='#33691e';cx.fillRect(0,0,vw,vh);cx.save();
+ const ox=G.W<=vw?(vw-G.W)/2:-Math.max(0,Math.min(m.x-vw/2,G.W-vw)),oy=G.H<=vh?(vh-G.H)/2:-Math.max(0,Math.min(m.y-vh/2,G.H-vh));
+ cx.translate(ox,oy);
+ cx.fillStyle='#8bc34a';cx.fillRect(0,0,G.W,G.H);cx.strokeStyle='#7cb342';cx.lineWidth=1;cx.beginPath();
+ for(let x=0;x<=G.W;x+=100){cx.moveTo(x,0);cx.lineTo(x,G.H)}for(let y=0;y<=G.H;y+=100){cx.moveTo(0,y);cx.lineTo(G.W,y)}cx.stroke();
+ cx.strokeStyle='#33691e';cx.lineWidth=8;cx.strokeRect(0,0,G.W,G.H);
+ for(const w of G.walls){cx.fillStyle='#8d6e63';cx.fillRect(w.x,w.y,w.w,w.h);cx.strokeStyle='#4e342e';cx.lineWidth=4;cx.strokeRect(w.x,w.y,w.w,w.h)}
+ for(const t of G.tanks){if(!t.alive)continue;
+  cx.globalAlpha=t.inv>0&&Math.floor(G.t*10)%2?.4:1;
+  cx.save();cx.translate(t.x,t.y);cx.rotate(t.a);
+  cx.fillStyle='#263238';cx.fillRect(-22,-22,44,10);cx.fillRect(-22,12,44,10);
+  cx.fillStyle=t.color;cx.fillRect(-20,-14,40,28);cx.strokeStyle='#0007';cx.lineWidth=2;cx.strokeRect(-20,-14,40,28);
+  cx.fillStyle='#37474f';cx.fillRect(0,-4,34,8);cx.fillStyle=t.color;cx.beginPath();cx.arc(0,0,11,0,7);cx.fill();cx.stroke();
+  cx.restore();cx.globalAlpha=1;
+  cx.textAlign='center';cx.font='bold 13px system-ui';cx.fillStyle=t===m?'#ffeb3b':'#fff';cx.strokeStyle='#0008';cx.lineWidth=3;
+  cx.strokeText(t.name,t.x,t.y-38);cx.fillText(t.name,t.x,t.y-38);cx.fillStyle='#ff1744';cx.fillText('♥'.repeat(Math.max(0,t.lives)),t.x,t.y-27)}
+ cx.fillStyle='#212121';for(const b of G.bullets){cx.beginPath();cx.arc(b.x,b.y,4,0,7);cx.fill()}
+ for(const p of G.fx){cx.globalAlpha=Math.max(0,p.l*2);cx.fillStyle='#ffb300';cx.fillRect(p.x-3,p.y-3,6,6)}cx.globalAlpha=1;cx.restore();
+ // HUD
+ const rem=Math.max(0,Math.ceil(G.dur-G.t)),mm=String(Math.floor(rem/60)).padStart(2,'0'),ss=String(rem%60).padStart(2,'0');
+ cx.textAlign='center';cx.font='bold 28px system-ui';cx.fillStyle='#fff';cx.strokeStyle='#0008';cx.lineWidth=4;
+ cx.strokeText(`${mm}:${ss}`,vw/2,36);cx.fillText(`${mm}:${ss}`,vw/2,36);
+ cx.textAlign='left';cx.font='bold 16px system-ui';
+ const info=m.alive?`Lives: ${'♥'.repeat(Math.max(0,m.lives))}   Kills: ${m.score}`:`Respawning in ${Math.ceil(m.rt)}s…   Kills: ${m.score}`;
+ cx.strokeText(info,12,26);cx.fillText(info,12,26);
+ const top=G.tanks.filter(t=>!t.gone).sort((a,b)=>b.score-a.score).slice(0,5);cx.textAlign='right';
+ top.forEach((t,i)=>{const s=`${i+1}. ${t.name}  ${t.score}`;cx.fillStyle=t.color;cx.strokeText(s,vw-12,26+i*20);cx.fillText(s,vw-12,26+i*20)})}
+
+function fx(dt){for(let i=G.fx.length-1;i>=0;i--){const p=G.fx[i];p.x+=p.vx*dt;p.y+=p.vy*dt;if((p.l-=dt)<=0)G.fx.splice(i,1)}}
+function loop(ts){const dt=Math.min(.05,(ts-last)/1000||0);last=ts;
+ if(G){if(!isHost&&!G.over)smooth(dt);fx(dt);draw()}requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+
+// The host simulates on a worker timer, so the game keeps running when the host's tab is in the background.
+let tickAt=Date.now();
+const tick=()=>{const now=Date.now();let left=Math.min(1,(now-tickAt)/1000);tickAt=now;
+ while(left>0){const d=Math.min(.05,left);left-=d;hostTick(d)}};
+if(typeof Worker!='undefined')new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),33)']))).onmessage=tick;
+else setInterval(tick,33);
+
+init();
+</script></body></html>
