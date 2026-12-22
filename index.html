@@ -34,7 +34,7 @@ small{opacity:.85}
   <button class="go" id="join" disabled>CONNECTING…</button>
   <div id="codebox"><input id="code" maxlength="12" placeholder="Lobby code" style="width:150px;text-transform:uppercase"> <button class="go" id="joincode" disabled>JOIN CODE</button></div>
   <div id="err"></div>
-  <small>WASD / Arrows = move &bull; Space = shoot<br>👻 invisible &bull; 💣 one big bullet &bull; 🛡️ blocks 2 hits &bull; ⚡ speed</small>
+  <small>WASD / Arrows = move &bull; Space = shoot<br>👻 invisible &bull; 💣 one big bullet &bull; 🛡️ blocks 2 hits &bull; ⚡ speed<br>👁️ see invisible &bull; 💥 self-destruct (3s, everyone nearby)</small>
 </div>
 
 <div id="lobby" class="scr hide">
@@ -123,7 +123,7 @@ function startGame(){if(!isHost)return;
  const humans=Object.entries(players);if(!humans.length)return;
  const nb=Math.max(0,Math.min(+$('nb').value,60-humans.length)),dur=(+$('mi').value||10)*60;
  const[W,H]=size(humans.length+nb),id=Date.now();
- G={id,W,H,walls:[],tanks:[],bullets:[],items:[],drop:0,fx:[],t:0,dur,over:false};genWalls();
+ G={id,W,H,walls:[],tanks:[],bullets:[],items:[],blasts:[],drop:0,fx:[],t:0,dur,over:false};genWalls();
  humans.slice(0,60).forEach(([u,p])=>G.tanks.push(blank(u,p.n,p.c,false)));
  const cols=Object.values(COL);for(let i=0;i<nb;i++)G.tanks.push(blank('bot'+i,'Bot '+(i+1),cols[i%6],true));
  G.tanks.forEach(place);G.me=G.tanks.find(t=>t.u===uid);
@@ -135,13 +135,13 @@ function startGame(){if(!isHost)return;
 const R=Math.round;
 function sendSnap(){
  F.set(F.ref(db,at('snap')),JSON.stringify({id:G.id,t:+G.t.toFixed(2),
-  k:G.tanks.map(t=>[R(t.x),R(t.y),R(t.a*100),t.lives,(t.alive?1:0)|(t.inv>0?2:0)|(t.gone?4:0)|(t.hid?8:0)|(t.fast?16:0)|(t.big?32:0),t.score,t.deaths,Math.max(0,Math.ceil(t.rt)),t.armor]),
+  k:G.tanks.map(t=>[R(t.x),R(t.y),R(t.a*100),t.lives,(t.alive?1:0)|(t.inv>0?2:0)|(t.gone?4:0)|(t.hid?8:0)|(t.fast?16:0)|(t.big?32:0)|(t.see?64:0),t.score,t.deaths,Math.max(0,Math.ceil(t.rt)),t.armor,t.boomT>0?Math.ceil(t.boomT*10)/10:0]),
   p:G.items.map(p=>[p.x,p.y,p.k]),
   b:G.bullets.map(b=>[R(b.x),R(b.y),R(b.vx),R(b.vy),b.big?1:0])})).catch(fail)}
 function hostEnd(){G.over=true;sendSnap();F.set(F.ref(db,at('room/game/st')),'over').catch(fail);showResults()}
 
 // ---- AI ----
-function ai(t,dt){let tg=null,d=1e9;for(const o of G.tanks)if(o!==t&&o.alive&&!o.hid){const e=Math.hypot(o.x-t.x,o.y-t.y);if(e<d){d=e;tg=o}}
+function ai(t,dt){let tg=null,d=1e9;for(const o of G.tanks)if(o!==t&&o.alive&&(!o.hid||t.see)){const e=Math.hypot(o.x-t.x,o.y-t.y);if(e<d){d=e;tg=o}}
  t.pt+=dt;if(t.pt>.5){if(Math.hypot(t.x-t.px,t.y-t.py)<15)t.turn=.7;t.px=t.x;t.py=t.y;t.pt=0}
  if(t.turn>0){t.turn-=dt;return{b:t.turn>.35,r:1}}
  if(!tg)return{};let df=Math.atan2(tg.y-t.y,tg.x-t.x)-t.a;df=Math.atan2(Math.sin(df),Math.cos(df));
@@ -152,10 +152,14 @@ const SKILL=[
  {icon:'👻',name:'Invisible',color:'#b39ddb'},
  {icon:'💣',name:'Big bullet',color:'#ef5350'},
  {icon:'🛡️',name:'Armor',color:'#4fc3f7'},
- {icon:'⚡',name:'Speed',color:'#ffee58'}];
+ {icon:'⚡',name:'Speed',color:'#ffee58'},
+ {icon:'👁️',name:'Radar',color:'#a5d6a7'},
+ {icon:'💥',name:'Self-destruct',color:'#ff7043'}];
+const SEE_SEC=10,FUSE_SEC=3,BLAST_R=220;
 const HIDE_SEC=8,FAST_SEC=8,MAX_ITEMS=n=>Math.max(3,Math.ceil(n/3));
-const clearSkills=t=>Object.assign(t,{armor:0,big:false,hid:false,fast:false,hideT:0,fastT:0});
-function give(t,k){if(k===0)t.hideT=HIDE_SEC;else if(k===1)t.big=true;else if(k===2)t.armor=2;else t.fastT=FAST_SEC;
+const clearSkills=t=>Object.assign(t,{armor:0,big:false,hid:false,fast:false,hideT:0,fastT:0,see:false,seeT:0,boomT:0});
+function give(t,k){if(k===0)t.hideT=HIDE_SEC;else if(k===1)t.big=true;else if(k===2)t.armor=2;else if(k===3)t.fastT=FAST_SEC;else if(k===4)t.seeT=SEE_SEC;else if(!(t.boomT>0))t.boomT=FUSE_SEC;
+ t.see=t.seeT>0;
  t.hid=t.hideT>0;t.fast=t.fastT>0}
 function dropItem(){for(let i=0;i<40;i++){const x=Math.round(60+Math.random()*(G.W-120)),y=Math.round(60+Math.random()*(G.H-120));
  if(free(x,y,40)){G.items.push({x,y,k:Math.floor(Math.random()*SKILL.length)});return}}}
@@ -172,6 +176,10 @@ function move(t,I,dt){if(I.l)t.a-=3*dt;if(I.r)t.a+=3*dt;
 // ---- simulation (host only) ----
 const boom=(x,y,n)=>{for(let i=0;i<n;i++){const a=Math.random()*6.28,s=40+Math.random()*160;G.fx.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:.5})}};
 function hit(t,o,big){if(t.armor>0){t.armor--;boom(t.x,t.y,4);return}t.lives=big?0:t.lives-1;boom(t.x,t.y,8);if(t.lives<=0){t.alive=false;t.deaths++;t.rt=3;o.score++;boom(t.x,t.y,26)}}
+const blast=(x,y)=>{G.blasts.push({x,y,l:.6});boom(x,y,60)};
+function kill(t){t.lives=0;t.alive=false;t.deaths++;t.rt=3;boom(t.x,t.y,26)}
+function explode(c){blast(c.x,c.y);for(const o of G.tanks)if(o!==c&&o.alive&&o.inv<=0&&Math.hypot(o.x-c.x,o.y-c.y)<=BLAST_R){kill(o);c.score++}
+ c.boomT=0;kill(c)}
 const unbits=v=>({f:v&1,b:v&2,l:v&4,r:v&8,s:v&16});
 function upd(dt){G.t+=dt;if(G.t>=G.dur)return hostEnd();
  for(const t of G.tanks){
@@ -179,7 +187,8 @@ function upd(dt){G.t+=dt;if(G.t>=G.dur)return hostEnd();
    else if((t.away=(t.away||0)+dt)>5){t.gone=true;t.alive=false}}
   if(t.gone)continue;
   if(!t.alive){t.rt-=dt;if(t.rt<=0)place(t);continue}
-  t.cd-=dt;t.inv-=dt;t.hideT-=dt;t.fastT-=dt;t.hid=t.hideT>0;t.fast=t.fastT>0;
+  t.cd-=dt;t.inv-=dt;t.hideT-=dt;t.fastT-=dt;t.hid=t.hideT>0;t.fast=t.fastT>0;t.seeT-=dt;t.see=t.seeT>0;
+  if(t.boomT>0){t.boomT-=dt;if(t.boomT<=0){explode(t);continue}}
   const I=t.bot?ai(t,dt):unbits(t.u===uid?bits():inputs[t.u]|0);
   move(t,I,dt);
   if(I.s&&t.cd<=0){t.cd=.55;G.bullets.push({x:t.x+Math.cos(t.a)*34,y:t.y+Math.sin(t.a)*34,vx:Math.cos(t.a)*520,vy:Math.sin(t.a)*520,o:t,l:1.3,big:t.big});t.big=false}
@@ -195,10 +204,11 @@ function hostTick(dt){if(!G||!isHost||G.over||!connected)return;upd(dt);if(G.ove
 
 // ---- guest: apply snapshot ----
 function applySnap(){if(!G||isHost||!snapData||snapData.id!==G.id)return;const s=snapData;G.t=s.t;
- s.k.forEach((v,i)=>{const t=G.tanks[i];if(!t)return;const[x,y,a,lives,fl,score,deaths,rt,armor]=v,alive=!!(fl&1);
+ s.k.forEach((v,i)=>{const t=G.tanks[i];if(!t)return;const[x,y,a,lives,fl,score,deaths,rt,armor,boomT]=v,alive=!!(fl&1);
   if(t.alive&&(lives<t.lives||!alive))boom(t.tx,t.ty,alive?8:26);
+  if(t.alive&&!alive&&t.boomT>0&&t.boomT<=.2)blast(t.tx,t.ty);
   if(!t.alive||!alive||Math.hypot(x-t.x,y-t.y)>200){t.x=x;t.y=y;t.a=a/100;t.path=[]}
-  Object.assign(t,{tx:x,ty:y,ta:a/100,lives,alive,inv:fl&2?1:0,gone:!!(fl&4),hid:!!(fl&8),fast:!!(fl&16),big:!!(fl&32),score,deaths,rt,armor})});
+  Object.assign(t,{tx:x,ty:y,ta:a/100,lives,alive,inv:fl&2?1:0,gone:!!(fl&4),hid:!!(fl&8),fast:!!(fl&16),big:!!(fl&32),see:!!(fl&64),score,deaths,rt,armor,boomT})});
  G.items=(s.p||[]).map(([x,y,k])=>({x,y,k}));
  G.bullets=(s.b||[]).map(([x,y,vx,vy,big])=>({x,y,vx,vy,big}))}
 function smooth(dt){const k=Math.min(1,dt*14);G.t+=dt;
@@ -242,7 +252,7 @@ function route(){if(!joined)return;const st=game&&game.st;
   if(!G||G.id!==game.id){
    const roster=JSON.parse(game.roster);
    if(st==='over'||!roster.some(r=>r[0]===uid)){G=null;show('lobby');return lobbyUI()}
-   G={id:game.id,W:game.W,H:game.H,dur:game.dur,walls:JSON.parse(game.walls),bullets:[],items:[],fx:[],t:0,over:false,
+   G={id:game.id,W:game.W,H:game.H,dur:game.dur,walls:JSON.parse(game.walls),bullets:[],items:[],blasts:[],fx:[],t:0,over:false,
     tanks:roster.map(([u,n,c,b])=>blank(u,n,c,!!b))};
    G.me=G.tanks.find(t=>t.u===uid);sentInput=0;applySnap();show(null);sendInput()}
   if(st==='over'){if(!isHost)applySnap();G.over=true;showResults()}
@@ -315,7 +325,9 @@ function draw(){const vw=cv.width,vh=cv.height,m=G.me;
  cx.textAlign='center';
  for(const p of G.items){const s=SKILL[p.k];cx.fillStyle=s.color;cx.beginPath();cx.arc(p.x,p.y,18+Math.sin(G.t*5)*2,0,7);cx.fill();
   cx.strokeStyle='#0008';cx.lineWidth=3;cx.stroke();cx.fillStyle='#000';cx.font='20px system-ui';cx.fillText(s.icon,p.x,p.y+7)}
- for(const t of G.tanks){if(!t.alive||(t.hid&&t!==m))continue;
+ for(const t of G.tanks){if(!t.alive||(t.hid&&t!==m&&!m.see&&!(t.boomT>0)))continue;
+  if(t.boomT>0){cx.fillStyle=Math.floor(G.t*6)%2?'#ff174455':'#ff174422';cx.beginPath();cx.arc(t.x,t.y,BLAST_R,0,7);cx.fill();
+   cx.textAlign='center';cx.font='bold 30px system-ui';cx.fillStyle='#fff';cx.fillText(Math.ceil(t.boomT),t.x,t.y+50)}
   cx.globalAlpha=t.hid?.35:t.inv>0&&Math.floor(G.t*10)%2?.4:1;
   if(t.armor>0){cx.strokeStyle='#4fc3f7';cx.lineWidth=2+t.armor*2;cx.beginPath();cx.arc(t.x,t.y,32,0,7);cx.stroke()}
   cx.save();cx.translate(t.x,t.y);cx.rotate(t.a);
@@ -326,6 +338,7 @@ function draw(){const vw=cv.width,vh=cv.height,m=G.me;
   cx.textAlign='center';cx.font='bold 13px system-ui';cx.fillStyle=t===m?'#ffeb3b':'#fff';cx.strokeStyle='#0008';cx.lineWidth=3;
   cx.strokeText(t.name,t.x,t.y-38);cx.fillText(t.name,t.x,t.y-38);cx.fillStyle='#ff1744';cx.fillText('♥'.repeat(Math.max(0,t.lives))+(t.big?' 💣':'')+(t.fast?' ⚡':''),t.x,t.y-27)}
  cx.fillStyle='#212121';for(const b of G.bullets){cx.beginPath();cx.arc(b.x,b.y,b.big?13:4,0,7);cx.fill()}
+ for(const q of G.blasts){cx.strokeStyle='#ffab00';cx.lineWidth=12;cx.globalAlpha=Math.max(0,q.l/.6);cx.beginPath();cx.arc(q.x,q.y,BLAST_R*(1-q.l/.6),0,7);cx.stroke()}
  for(const p of G.fx){cx.globalAlpha=Math.max(0,p.l*2);cx.fillStyle='#ffb300';cx.fillRect(p.x-3,p.y-3,6,6)}cx.globalAlpha=1;cx.restore();
  // HUD
  const rem=Math.max(0,Math.ceil(G.dur-G.t)),mm=String(Math.floor(rem/60)).padStart(2,'0'),ss=String(rem%60).padStart(2,'0');
@@ -334,12 +347,12 @@ function draw(){const vw=cv.width,vh=cv.height,m=G.me;
  cx.textAlign='left';cx.font='bold 16px system-ui';
  const info=m.alive?`Lives: ${'♥'.repeat(Math.max(0,m.lives))}   Kills: ${m.score}`:`Respawning in ${Math.ceil(m.rt)}s…   Kills: ${m.score}`;
  cx.strokeText(info,12,26);cx.fillText(info,12,26);
- const have=[m.hid&&'👻 Invisible',m.big&&'💣 Big bullet ready',m.armor>0&&'🛡️ Armor x'+m.armor,m.fast&&'⚡ Speed'].filter(Boolean).join('   ');
+ const have=[m.hid&&'👻 Invisible',m.big&&'💣 Big bullet ready',m.armor>0&&'🛡️ Armor x'+m.armor,m.fast&&'⚡ Speed',m.see&&'👁️ Radar',m.boomT>0&&'💥 SASABOG! '+Math.ceil(m.boomT)].filter(Boolean).join('   ');
  if(m.alive&&have){cx.strokeText(have,12,48);cx.fillText(have,12,48)}
  const top=G.tanks.filter(t=>!t.gone).sort((a,b)=>b.score-a.score).slice(0,5);cx.textAlign='right';
  top.forEach((t,i)=>{const s=`${i+1}. ${t.name}  ${t.score}`;cx.fillStyle=t.color;cx.strokeText(s,vw-12,26+i*20);cx.fillText(s,vw-12,26+i*20)})}
 
-function fx(dt){for(let i=G.fx.length-1;i>=0;i--){const p=G.fx[i];p.x+=p.vx*dt;p.y+=p.vy*dt;if((p.l-=dt)<=0)G.fx.splice(i,1)}}
+function fx(dt){for(let i=G.blasts.length-1;i>=0;i--)if((G.blasts[i].l-=dt)<=0)G.blasts.splice(i,1);for(let i=G.fx.length-1;i>=0;i--){const p=G.fx[i];p.x+=p.vx*dt;p.y+=p.vy*dt;if((p.l-=dt)<=0)G.fx.splice(i,1)}}
 function loop(ts){const dt=Math.min(.05,(ts-last)/1000||0);last=ts;
  if(G){if(!isHost&&!G.over)smooth(dt);fx(dt);draw()}requestAnimationFrame(loop)}
 requestAnimationFrame(loop);
