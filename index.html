@@ -29,15 +29,20 @@ small{opacity:.85}
   <h1>MINI TANK BATTLE</h1><div>Corporate Edition</div>
   <input id="nm" maxlength="20" placeholder="Your player name">
   <div id="sw"></div>
+  <div id="rlabel"></div>
   <button class="go" id="join" disabled>CONNECTING…</button>
+  <div id="codebox"><input id="code" maxlength="12" placeholder="Lobby code" style="width:150px;text-transform:uppercase"> <button class="go" id="joincode" disabled>JOIN CODE</button></div>
   <div id="err"></div>
   <small>WASD / Arrows = move &bull; Space = shoot</small>
 </div>
 
 <div id="lobby" class="scr hide">
   <h1>LOBBY</h1>
+  <div id="lcode"></div>
+  <button class="go" id="copy">COPY INVITE LINK</button>
   <div id="lmsg"></div>
   <div id="pl"></div>
+  <button class="go hide" id="ready">READY</button>
   <div id="hc" class="hide">
     <label>Bots: <select id="nb"><option value="0">0</option><option value="4" selected>4</option><option value="9">9</option><option value="19">19</option><option value="39">39</option></select></label>
     <label>Minutes: <select id="mi"><option value="1">1</option><option value="3">3</option><option value="5">5</option><option value="10" selected>10</option></select></label>
@@ -66,10 +71,17 @@ const firebaseConfig={
  messagingSenderId:"170606688720",
  appId:"1:170606688720:web:14657ebfbbd2c22207e1d5"
 };
+// ---- lobbies: every lobby has its own code and its own data ----
+const clean=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
+let room=clean(new URLSearchParams(location.search).get('room'));
+const at=(p,u)=>'rooms/'+room+'/'+p+(u||'');
+const newCode=()=>Array.from({length:5},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
+function enter(code){code=clean(code);if(!uid||joined||!code)return;room=code;
+ history.replaceState(null,'','?room='+room);$('lcode').textContent='Lobby code: '+room;join()}
 const $=id=>document.getElementById(id),cv=$('c'),cx=cv.getContext('2d');
 const COL={Red:'#e53935',Blue:'#1e88e5',Green:'#43a047',Yellow:'#fdd835',Purple:'#8e24aa',Orange:'#fb8c00'};
 let sel='Red',keys={},G=null,last=0;
-let F,db,uid,joined=false,isHost=false,connected=false,players={},inputs={},game=null,snapData=null,sentInput=0,sendT=0;
+let F,db,uid,joined=false,isHost=false,connected=false,players={},inputs={},game=null,snapData=null,sentInput=0,sendT=0,amReady=false;
 
 Object.keys(COL).forEach(n=>{const b=document.createElement('div');b.className='sw'+(n==sel?' on':'');b.style.background=COL[n];b.title=n;
  b.onclick=()=>{sel=n;[...$('sw').children].forEach(x=>x.classList.remove('on'));b.classList.add('on')};$('sw').appendChild(b)});
@@ -86,7 +98,7 @@ document.querySelectorAll('[data-k]').forEach(b=>{const k=b.dataset.k;
  ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{keys[k]=0;sendInput()}))});
 const bits=()=>(keys.w||keys.ArrowUp?1:0)|(keys.s||keys.ArrowDown?2:0)|(keys.a||keys.ArrowLeft?4:0)|(keys.d||keys.ArrowRight?8:0)|(keys[' ']?16:0);
 function sendInput(){if(!G||isHost||G.over)return;const v=bits();if(v===sentInput)return;sentInput=v;
- F.set(F.ref(db,'input/'+uid),v).catch(fail)}
+ F.set(F.ref(db,at('input/'+uid)),v).catch(fail)}
 
 const fail=e=>{$('err').textContent='Error: '+(e&&e.message||e);console.error(e)};
 
@@ -110,17 +122,17 @@ function startGame(){if(!isHost)return;
  humans.slice(0,60).forEach(([u,p])=>G.tanks.push(blank(u,p.n,p.c,false)));
  const cols=Object.values(COL);for(let i=0;i<nb;i++)G.tanks.push(blank('bot'+i,'Bot '+(i+1),cols[i%6],true));
  G.tanks.forEach(place);G.me=G.tanks.find(t=>t.u===uid);
- inputs={};sendT=0;F.remove(F.ref(db,'input')).catch(fail);
+ inputs={};sendT=0;F.remove(F.ref(db,at('input'))).catch(fail);
  sendSnap();
- F.set(F.ref(db,'room/game'),{st:'playing',id,W,H,dur,walls:JSON.stringify(G.walls),
+ F.set(F.ref(db,at('room/game')),{st:'playing',id,W,H,dur,walls:JSON.stringify(G.walls),
   roster:JSON.stringify(G.tanks.map(t=>[t.u,t.name,t.color,t.bot?1:0]))}).catch(fail);
  show(null)}
 const R=Math.round;
 function sendSnap(){
- F.set(F.ref(db,'snap'),JSON.stringify({id:G.id,t:+G.t.toFixed(2),
+ F.set(F.ref(db,at('snap')),JSON.stringify({id:G.id,t:+G.t.toFixed(2),
   k:G.tanks.map(t=>[R(t.x),R(t.y),R(t.a*100),t.lives,(t.alive?1:0)|(t.inv>0?2:0)|(t.gone?4:0),t.score,t.deaths,Math.max(0,Math.ceil(t.rt))]),
   b:G.bullets.map(b=>[R(b.x),R(b.y),R(b.vx),R(b.vy)])})).catch(fail)}
-function hostEnd(){G.over=true;sendSnap();F.set(F.ref(db,'room/game/st'),'over').catch(fail);showResults()}
+function hostEnd(){G.over=true;sendSnap();F.set(F.ref(db,at('room/game/st')),'over').catch(fail);showResults()}
 
 // ---- AI ----
 function ai(t,dt){let tg=null,d=1e9;for(const o of G.tanks)if(o!==t&&o.alive){const e=Math.hypot(o.x-t.x,o.y-t.y);if(e<d){d=e;tg=o}}
@@ -170,11 +182,14 @@ function show(id){for(const s of['welcome','lobby','results'])$(s).classList.tog
  $('tc').classList.toggle('hide',!!id||!matchMedia('(pointer:coarse)').matches)}
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 function lobbyUI(){const list=Object.values(players);
- $('pl').replaceChildren(...list.map(p=>{const c=el('span','chip',p.n);c.style.borderColor=p.c;return c}));
+ $('pl').replaceChildren(...list.map(p=>{const c=el('span','chip',(p.r?'✓ ':'')+p.n);c.style.borderColor=p.c;return c}));
  $('hc').classList.toggle('hide',!isHost);
  const busy=game&&game.st==='playing';
+ const others=Object.entries(players).filter(([u])=>u!==uid),n=others.filter(([,p])=>p.r).length;
+ $('ready').classList.toggle('hide',isHost||!!busy);$('ready').textContent=amReady?'READY ✓ (pindutin para i-cancel)':'READY';
+ $('startb').textContent=n<others.length?'FORCE START ('+n+'/'+others.length+' ready)':'START GAME';
  $('lmsg').textContent=busy?'May laro pa. Makakasali ka sa susunod na round.':
-  list.length+' player(s). '+(isHost?'Ikaw ang host. Pindutin ang START kapag kumpleto na.':'Hintayin ang host na mag-start.')}
+  list.length+' player(s) sa waiting room. '+(isHost?'Ikaw ang host.':'Pindutin ang READY, tapos hintayin ang host.')}
 function showResults(){const r=[...G.tanks].sort((a,b)=>b.score-a.score);
  const rows=r.slice(0,3).map((t,i)=>{const d=el('div','row',['🥇','🥈','🥉'][i]+' '),b=el('b',null,t.name);b.style.color=t.color;d.append(b,' — '+t.score+' kills');return d});
  if(G.me)rows.push(el('small',null,`You: #${r.indexOf(G.me)+1} of ${r.length} • ${G.me.score} kills • ${G.me.deaths} deaths`));
@@ -183,6 +198,7 @@ function showResults(){const r=[...G.tanks].sort((a,b)=>b.score-a.score);
  show('results')}
 function route(){if(!joined)return;const st=game&&game.st;
  if(st==='playing'||st==='over'){
+  if(amReady)setReady(false);
   if(!G||G.id!==game.id){
    const roster=JSON.parse(game.roster);
    if(st==='over'||!roster.some(r=>r[0]===uid)){G=null;show('lobby');return lobbyUI()}
@@ -194,29 +210,36 @@ function route(){if(!joined)return;const st=game&&game.st;
  G=null;show('lobby');lobbyUI()}
 
 // ---- firebase ----
-const setMe=()=>{const p={n:($('nm').value.trim()||'Player').slice(0,20),c:COL[sel]};
- F.onDisconnect(F.ref(db,'players/'+uid)).remove();F.onDisconnect(F.ref(db,'input/'+uid)).remove();
- F.set(F.ref(db,'players/'+uid),p).catch(fail)};
+const me=()=>({n:($('nm').value.trim()||'Player').slice(0,20),c:COL[sel],r:amReady});
+const setReady=v=>{amReady=v;F.set(F.ref(db,at('players/'+uid)),me()).catch(fail)};
+const setMe=()=>{const p=me();
+ F.onDisconnect(F.ref(db,at('players/'+uid))).remove();F.onDisconnect(F.ref(db,at('input/'+uid))).remove();
+ F.set(F.ref(db,at('players/'+uid)),p).catch(fail)};
 function claimHost(){if(!joined||!connected)return;
- F.runTransaction(F.ref(db,'room/host'),cur=>cur===null?uid:undefined,{applyLocally:false}).catch(fail)}
+ F.runTransaction(F.ref(db,at('room/host')),cur=>cur===null?uid:undefined,{applyLocally:false}).catch(fail)}
 function onHost(h){
  if(h===uid){if(!isHost){isHost=true;G=null;inputs={};
-   F.onDisconnect(F.ref(db,'room/host')).remove();
-   F.remove(F.ref(db,'snap')).catch(fail);F.remove(F.ref(db,'input')).catch(fail);
-   F.set(F.ref(db,'room/game'),{st:'lobby'}).catch(fail);route()}}
+   F.onDisconnect(F.ref(db,at('room/host'))).remove();
+   F.remove(F.ref(db,at('snap'))).catch(fail);F.remove(F.ref(db,at('input'))).catch(fail);
+   F.set(F.ref(db,at('room/game')),{st:'lobby'}).catch(fail);route()}}
  else{if(isHost){isHost=false;G=null;route()}if(h===null)claimHost()}
  if(joined&&!G)lobbyUI()}
 function join(){if(!uid||joined)return;joined=true;show('lobby');setMe();
- F.onValue(F.ref(db,'players'),s=>{players=s.val()||{};if(!G&&joined)lobbyUI()},fail);
- F.onValue(F.ref(db,'input'),s=>{inputs=s.val()||{}},fail);
- F.onValue(F.ref(db,'room/host'),s=>onHost(s.val()),fail);
- F.onValue(F.ref(db,'snap'),s=>{const v=s.val();if(!v)return;snapData=JSON.parse(v);applySnap()},fail);
- F.onValue(F.ref(db,'room/game'),s=>{game=s.val();route()},fail);
+ F.onValue(F.ref(db,at('players')),s=>{players=s.val()||{};if(!G&&joined)lobbyUI()},fail);
+ F.onValue(F.ref(db,at('input')),s=>{inputs=s.val()||{}},fail);
+ F.onValue(F.ref(db,at('room/host')),s=>onHost(s.val()),fail);
+ F.onValue(F.ref(db,at('snap')),s=>{const v=s.val();if(!v)return;snapData=JSON.parse(v);applySnap()},fail);
+ F.onValue(F.ref(db,at('room/game')),s=>{game=s.val();route()},fail);
  F.onValue(F.ref(db,'.info/connected'),s=>{const was=connected;connected=!!s.val();
-  if(connected&&!was){setMe();F.get(F.ref(db,'room/host')).then(x=>{if(x.val()===null)claimHost()}).catch(fail)}})}
-$('join').onclick=join;
+  if(connected&&!was){setMe();F.get(F.ref(db,at('room/host'))).then(x=>{if(x.val()===null)claimHost()}).catch(fail)}})}
+$('join').onclick=()=>enter(room||newCode());
+$('joincode').onclick=()=>enter($('code').value);
+$('copy').onclick=()=>navigator.clipboard.writeText(location.href)
+ .then(()=>{$('copy').textContent='COPIED ✓';setTimeout(()=>$('copy').textContent='COPY INVITE LINK',2000)})
+ .catch(()=>prompt('Kopyahin ang link:',location.href));
 $('startb').onclick=startGame;
-$('again').onclick=()=>{if(isHost)F.set(F.ref(db,'room/game'),{st:'lobby'}).catch(fail)};
+$('ready').onclick=()=>{setReady(!amReady);lobbyUI()};
+$('again').onclick=()=>{if(isHost)F.set(F.ref(db,at('room/game')),{st:'lobby'}).catch(fail)};
 
 async function init(){
  try{
@@ -227,7 +250,8 @@ async function init(){
   await U.setPersistence(auth,U.browserSessionPersistence);
   uid=(await U.signInAnonymously(auth)).user.uid;
   db=D.getDatabase(app);
-  $('join').disabled=false;$('join').textContent='JOIN BATTLE';
+  $('join').disabled=false;$('joincode').disabled=false;$('join').textContent=room?'JOIN BATTLE':'CREATE LOBBY';
+  $('rlabel').textContent=room?'Sasali ka sa lobby: '+room:'';$('codebox').classList.toggle('hide',!!room);
  }catch(e){
   $('join').textContent='NOT CONNECTED';
   fail(/admin-restricted|operation-not-allowed/.test(e.code)?'Enable Anonymous sign-in in Firebase → Authentication.':e)}
