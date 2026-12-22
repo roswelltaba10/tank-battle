@@ -16,6 +16,7 @@ small{opacity:.85}
 #pl{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:720px}
 .chip{padding:6px 14px;border-radius:20px;background:#0005;border:3px solid;font-weight:700}
 .row{display:flex;gap:16px;justify-content:center;font-size:20px;margin:3px}
+#net{position:fixed;left:50%;top:50px;transform:translateX(-50%);z-index:9;background:#b71c1c;color:#fff;font-weight:700;padding:8px 16px;border-radius:10px;white-space:nowrap}
 #err{color:#ffeb3b;font-weight:700;max-width:520px}
 #tc{position:fixed;left:0;right:0;bottom:14px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 16px;pointer-events:none}
 #tc div{pointer-events:auto}
@@ -55,6 +56,8 @@ small{opacity:.85}
   <button class="go" id="again">BACK TO LOBBY</button>
   <small id="rwait">Waiting for the host…</small>
 </div>
+
+<div id="net" class="hide">Reconnecting… mahina ang internet</div>
 
 <div id="tc" class="hide">
   <div class="pad"><span></span><span class="b" data-k="ArrowUp">▲</span><span></span><span class="b" data-k="ArrowLeft">◀</span><span class="b" data-k="ArrowDown">▼</span><span class="b" data-k="ArrowRight">▶</span></div>
@@ -102,6 +105,8 @@ function sendInput(){if(!G||isHost||G.over)return;const v=bits();if(v===sentInpu
 
 const fail=e=>{$('err').textContent='Error: '+(e&&e.message||e);console.error(e)};
 
+addEventListener('contextmenu',e=>{if(G)e.preventDefault()});
+
 // ---- map ----
 const size=n=>n<=5?[1200,800]:n<=10?[1800,1200]:n<=20?[2600,1700]:[3600,2400];
 const free=(x,y,r)=>!G.walls.some(w=>{const a=Math.max(w.x,Math.min(x,w.x+w.w))-x,b=Math.max(w.y,Math.min(y,w.y+w.h))-y;return a*a+b*b<r*r});
@@ -148,6 +153,7 @@ const unbits=v=>({f:v&1,b:v&2,l:v&4,r:v&8,s:v&16});
 function upd(dt){G.t+=dt;if(G.t>=G.dur)return hostEnd();
  for(const t of G.tanks){
   if(!t.bot&&!players[t.u]){t.gone=true;t.alive=false}
+  else if(t.gone){t.gone=false;t.rt=1}
   if(t.gone)continue;
   if(!t.alive){t.rt-=dt;if(t.rt<=0)place(t);continue}
   t.cd-=dt;t.inv-=dt;
@@ -231,7 +237,8 @@ function join(){if(!uid||joined)return;joined=true;show('lobby');setMe();
  F.onValue(F.ref(db,at('snap')),s=>{const v=s.val();if(!v)return;snapData=JSON.parse(v);applySnap()},fail);
  F.onValue(F.ref(db,at('room/game')),s=>{game=s.val();route()},fail);
  F.onValue(F.ref(db,'.info/connected'),s=>{const was=connected;connected=!!s.val();
-  if(connected&&!was){setMe();F.get(F.ref(db,at('room/host'))).then(x=>{if(x.val()===null)claimHost()}).catch(fail)}})}
+  $('net').classList.toggle('hide',connected);
+  if(connected&&!was){setMe();sentInput=-1;sendInput();F.get(F.ref(db,at('room/host'))).then(x=>{if(x.val()===null)claimHost()}).catch(fail)}})}
 $('join').onclick=()=>enter(room||newCode());
 $('joincode').onclick=()=>enter($('code').value);
 $('copy').onclick=()=>navigator.clipboard.writeText(location.href)
