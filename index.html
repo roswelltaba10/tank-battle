@@ -100,7 +100,9 @@ document.querySelectorAll('[data-k]').forEach(b=>{const k=b.dataset.k;
  b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=1;sendInput()});
  ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{keys[k]=0;sendInput()}))});
 const bits=()=>(keys.w||keys.ArrowUp?1:0)|(keys.s||keys.ArrowDown?2:0)|(keys.a||keys.ArrowLeft?4:0)|(keys.d||keys.ArrowRight?8:0)|(keys[' ']?16:0);
-function sendInput(){if(!G||isHost||G.over)return;const v=bits();if(v===sentInput)return;sentInput=v;
+function sendInput(){if(!G||isHost||G.over)return;sendBeat();let v=bits();
+ if(directUp()){if(!(sentInput>0))return;v=0} // clear what is left in Firebase, once
+ if(v===sentInput)return;sentInput=v;
  F.set(F.ref(db,at('input/'+uid)),v).catch(fail)}
 
 const fail=e=>{$('err').textContent='Error: '+(e&&e.message||e);console.error(e)};
@@ -123,7 +125,7 @@ function startGame(){if(!isHost)return;
  const humans=Object.entries(players);if(!humans.length)return;
  const nb=Math.max(0,Math.min(+$('nb').value,60-humans.length)),dur=(+$('mi').value||10)*60;
  const[W,H]=size(humans.length+nb),id=Date.now();
- G={id,W,H,walls:[],tanks:[],bullets:[],items:[],blasts:[],drop:0,fx:[],t:0,dur,over:false};genWalls();
+ G={id,n:0,W,H,walls:[],tanks:[],bullets:[],items:[],blasts:[],drop:0,fx:[],t:0,dur,over:false};genWalls();
  humans.slice(0,60).forEach(([u,p])=>G.tanks.push(blank(u,p.n,p.c,false)));
  const cols=Object.values(COL);for(let i=0;i<nb;i++)G.tanks.push(blank('bot'+i,'Bot '+(i+1),cols[i%6],true));
  G.tanks.forEach(place);G.me=G.tanks.find(t=>t.u===uid);
@@ -133,12 +135,16 @@ function startGame(){if(!isHost)return;
   roster:JSON.stringify(G.tanks.map(t=>[t.u,t.name,t.color,t.bot?1:0]))}).catch(fail);
  show(null)}
 const R=Math.round;
-function sendSnap(){
- F.set(F.ref(db,at('snap')),JSON.stringify({id:G.id,t:+G.t.toFixed(2),
+function sendSnap(final){
+ const msg=JSON.stringify({id:G.id,n:++G.n,t:+G.t.toFixed(2),
   k:G.tanks.map(t=>[R(t.x),R(t.y),R(t.a*100),t.lives,(t.alive?1:0)|(t.inv>0?2:0)|(t.gone?4:0)|(t.hid?8:0)|(t.fast?16:0)|(t.big?32:0)|(t.see?64:0),t.score,t.deaths,Math.max(0,Math.ceil(t.rt)),t.armor,t.boomT>0?Math.ceil(t.boomT*10)/10:0]),
   p:G.items.map(p=>[p.x,p.y,p.k]),
-  b:G.bullets.map(b=>[R(b.x),R(b.y),R(b.vx),R(b.vy),b.big?1:0])})).catch(fail)}
-function hostEnd(){G.over=true;sendSnap();F.set(F.ref(db,at('room/game/st')),'over').catch(fail);showResults()}
+  b:G.bullets.map(b=>[R(b.x),R(b.y),R(b.vx),R(b.vy),b.big?1:0])});
+ let relay=!!final;
+ for(const t of G.tanks){if(t.bot||t.u===uid)continue;const p=peers[t.u];
+  if(live(p)){try{p.dc.send(msg)}catch(e){relay=true}}else if(players[t.u])relay=true}
+ if(relay)F.set(F.ref(db,at('snap')),msg).catch(fail)}
+function hostEnd(){G.over=true;sendSnap(true);F.set(F.ref(db,at('room/game/st')),'over').catch(fail);showResults()}
 
 // ---- AI ----
 function ai(t,dt){let tg=null,d=1e9;for(const o of G.tanks)if(o!==t&&o.alive&&(!o.hid||t.see)){const e=Math.hypot(o.x-t.x,o.y-t.y);if(e<d){d=e;tg=o}}
@@ -183,13 +189,13 @@ function explode(c){blast(c.x,c.y);for(const o of G.tanks)if(o!==c&&o.alive&&o.i
 const unbits=v=>({f:v&1,b:v&2,l:v&4,r:v&8,s:v&16});
 function upd(dt){G.t+=dt;if(G.t>=G.dur)return hostEnd();
  for(const t of G.tanks){
-  if(!t.bot){if(players[t.u]){t.away=0;if(t.gone){t.gone=false;t.rt=1}}
+  if(!t.bot){if(players[t.u]||live(peers[t.u])){t.away=0;if(t.gone){t.gone=false;t.rt=1}}
    else if((t.away=(t.away||0)+dt)>5){t.gone=true;t.alive=false}}
   if(t.gone)continue;
   if(!t.alive){t.rt-=dt;if(t.rt<=0)place(t);continue}
   t.cd-=dt;t.inv-=dt;t.hideT-=dt;t.fastT-=dt;t.hid=t.hideT>0;t.fast=t.fastT>0;t.seeT-=dt;t.see=t.seeT>0;
   if(t.boomT>0){t.boomT-=dt;if(t.boomT<=0){explode(t);continue}}
-  const I=t.bot?ai(t,dt):unbits(t.u===uid?bits():inputs[t.u]|0);
+  const I=t.bot?ai(t,dt):unbits(t.u===uid?bits():live(peers[t.u])?peers[t.u].v:inputs[t.u]|0);
   move(t,I,dt);
   if(I.s&&t.cd<=0){t.cd=.55;G.bullets.push({x:t.x+Math.cos(t.a)*34,y:t.y+Math.sin(t.a)*34,vx:Math.cos(t.a)*520,vy:Math.sin(t.a)*520,o:t,l:1.3,big:t.big});t.big=false}
  }
@@ -227,6 +233,64 @@ function predict(t,dt){const I=unbits(bits());move(t,I,dt);
  const k=Math.min(1,dt*5),kx=off>6?dx*k:0,ky=off>6?dy*k:0,ka=Math.abs(da)>.08?da*k:0;
  t.x+=kx;t.y+=ky;t.a+=ka;for(const p of h){p[1]+=kx;p[2]+=ky;p[3]+=ka}}
 
+// ---- peer to peer ----
+// Firebase only introduces a player to the host. After that, input and snapshots go straight between
+// the two computers. Anyone who cannot connect directly keeps playing through Firebase.
+const RTC_CFG={iceServers:[{urls:'stun:stun.l.google.com:19302'}]},MAX_DIRECT=12;
+const canRTC=typeof RTCPeerConnection!='undefined';
+let peers={},link=null,rtcOff=null,tries=0,retryAt=0,beat=0,lobbyAt=0;
+const gathered=pc=>new Promise(res=>{if(pc.iceGatheringState==='complete')return res();
+ pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')res()};setTimeout(res,2500)});
+const isOpen=c=>!!c&&c.readyState==='open';
+const live=p=>!!p&&isOpen(p.dc)&&Date.now()-p.rx<1000;           // host: this guest is direct
+const directUp=()=>!!link&&isOpen(link.dc)&&Date.now()-link.rx<1500; // guest: I am direct
+
+function takeSnap(str){if(str==='k')return;const v=JSON.parse(str);
+ if(snapData&&snapData.id===v.id&&v.n<=snapData.n)return;snapData=v;applySnap()}
+
+// guest side
+function closeLink(){if(!link)return;if(typeof link.off==='function')link.off();link.pc.close();link=null}
+function sendBeat(){if(link&&isOpen(link.dc))link.dc.send((++link.seq)+','+(G&&!G.over?bits():0))}
+async function connectHost(){closeLink();
+ const pc=new RTCPeerConnection(RTC_CFG),dc=pc.createDataChannel('g',{ordered:false,maxRetransmits:0});
+ const l=link={pc,dc,host:lastHost,id:Date.now()+'-'+Math.random().toString(36).slice(2,8),seq:0,rx:0,made:Date.now()};
+ dc.onopen=()=>{if(link===l){tries=0;sendBeat()}};
+ dc.onmessage=e=>{if(link===l){l.rx=Date.now();takeSnap(e.data)}};
+ try{await pc.setLocalDescription(await pc.createOffer());await gathered(pc);if(link!==l)return;
+  F.onDisconnect(F.ref(db,at('rtc/'+uid))).remove();
+  await F.set(F.ref(db,at('rtc/'+uid)),{id:l.id,o:pc.localDescription.sdp});
+  l.off=F.onValue(F.ref(db,at('rtc/'+uid+'/a')),x=>{const a=x.val();if(link!==l||!a||a.id!==l.id||l.answered)return;
+   l.answered=true;pc.setRemoteDescription({type:'answer',sdp:a.sdp}).catch(console.error)},()=>{})
+ }catch(e){console.error(e)}}
+
+// host side
+function closePeers(){Object.values(peers).forEach(p=>p.pc.close());peers={};
+ if(typeof rtcOff==='function')rtcOff();rtcOff=null}
+function hostListen(){if(!canRTC||rtcOff)return;
+ rtcOff=F.onValue(F.ref(db,at('rtc')),x=>{if(!isHost)return;const all=x.val()||{};
+  for(const[u,p]of Object.entries(peers))if(!all[u]&&!live(p)){p.pc.close();delete peers[u]}
+  for(const[u,v]of Object.entries(all))if(v.o&&(!peers[u]||peers[u].id!==v.id))answer(u,v)},()=>{rtcOff=null})||true}
+async function answer(u,v){
+ if(peers[u]){peers[u].pc.close();delete peers[u]}
+ if(Object.keys(peers).length>=MAX_DIRECT)return;
+ const pc=new RTCPeerConnection(RTC_CFG),p=peers[u]={pc,id:v.id,dc:null,rx:0,seq:0,v:0};
+ pc.ondatachannel=e=>{p.dc=e.channel;p.dc.onmessage=m=>{if(peers[u]!==p)return;const[n,b]=m.data.split(',').map(Number);
+  p.rx=Date.now();if(n>p.seq){p.seq=n;p.v=b&31}if(isOpen(p.dc))p.dc.send('k')}};
+ try{await pc.setRemoteDescription({type:'offer',sdp:v.o});await pc.setLocalDescription(await pc.createAnswer());
+  await gathered(pc);if(peers[u]!==p||!isHost)return;
+  await F.set(F.ref(db,at('rtc/'+u+'/a')),{id:v.id,sdp:pc.localDescription.sdp})
+ }catch(e){console.error(e)}}
+
+function netTick(){const now=Date.now();if(!joined||now-beat<100)return;beat=now;
+ if(!G&&now-lobbyAt>1000){lobbyAt=now;lobbyUI()}
+ if(isHost)return;
+ if(canRTC&&lastHost&&lastHost!==uid){
+  if(link&&link.host!==lastHost){closeLink();tries=0}
+  const bad=link&&(['failed','closed'].includes(link.pc.connectionState)||link.dc.readyState==='closed'||
+   (!isOpen(link.dc)&&now-link.made>10000));
+  if((!link||bad)&&tries<3&&now>=retryAt){tries++;retryAt=now+5000;connectHost()}}
+ if(G&&!G.over)sendInput();else sendBeat()}
+
 // ---- screens ----
 function show(id){for(const s of['welcome','lobby','results'])$(s).classList.toggle('hide',s!==id);
  $('tc').classList.toggle('hide',!!id||!matchMedia('(pointer:coarse)').matches)}
@@ -238,8 +302,9 @@ function lobbyUI(){const list=Object.values(players);
  const others=Object.entries(players).filter(([u])=>u!==uid),n=others.filter(([,p])=>p.r).length;
  $('ready').classList.toggle('hide',isHost||!!busy);$('ready').textContent=amReady?'READY ✓ (pindutin para i-cancel)':'READY';
  $('startb').textContent=n<others.length?'FORCE START ('+n+'/'+others.length+' ready)':'START GAME';
+ const way=!canRTC?'':isHost?(others.length?' Direct: '+others.filter(([u])=>live(peers[u])).length+'/'+others.length:''):directUp()?' ⚡ Direct':' ☁️ Via Firebase';
  $('lmsg').textContent=busy?'May laro pa. Makakasali ka sa susunod na round.':
-  list.length+' player(s) sa waiting room. '+(isHost?'Ikaw ang host.':'Pindutin ang READY, tapos hintayin ang host.')}
+  list.length+' player(s) sa waiting room. '+(isHost?'Ikaw ang host.':'Pindutin ang READY, tapos hintayin ang host.')+way}
 function showResults(){const r=[...G.tanks].sort((a,b)=>b.score-a.score);
  const rows=r.slice(0,3).map((t,i)=>{const d=el('div','row',['🥇','🥈','🥉'][i]+' '),b=el('b',null,t.name);b.style.color=t.color;d.append(b,' — '+t.score+' kills');return d});
  if(G.me)rows.push(el('small',null,`You: #${r.indexOf(G.me)+1} of ${r.length} • ${G.me.score} kills • ${G.me.deaths} deaths`));
@@ -273,17 +338,19 @@ const HOST_GRACE=8000;let lastHost=null,hostGone=0;
 function onHost(h){
  if(h===null){if(isHost||!lastHost)claimHost();else hostGone=Date.now();return}
  lastHost=h;hostGone=0;
+ if(h!==uid)closePeers();
  if(h===uid){F.onDisconnect(F.ref(db,at('room/host'))).remove();
   if(!isHost){isHost=true;G=null;inputs={};
    F.remove(F.ref(db,at('snap'))).catch(fail);F.remove(F.ref(db,at('input'))).catch(fail);
-   F.set(F.ref(db,at('room/game')),{st:'lobby'}).catch(fail);route()}}
+   F.set(F.ref(db,at('room/game')),{st:'lobby'}).catch(fail);route()}
+  closeLink();hostListen()}
  else if(isHost){isHost=false;G=null;route()}
  if(joined&&!G)lobbyUI()}
 function join(){if(!uid||joined)return;joined=true;show('lobby');setMe();
  F.onValue(F.ref(db,at('players')),s=>{players=s.val()||{};if(!G&&joined)lobbyUI()},fail);
  F.onValue(F.ref(db,at('input')),s=>{inputs=s.val()||{}},fail);
  F.onValue(F.ref(db,at('room/host')),s=>onHost(s.val()),fail);
- F.onValue(F.ref(db,at('snap')),s=>{const v=s.val();if(!v)return;snapData=JSON.parse(v);applySnap()},fail);
+ F.onValue(F.ref(db,at('snap')),s=>{const v=s.val();if(v)takeSnap(v)},fail);
  F.onValue(F.ref(db,at('room/game')),s=>{game=s.val();route()},fail);
  F.onValue(F.ref(db,'.info/connected'),s=>{const was=connected;connected=!!s.val();
   $('net').classList.toggle('hide',connected);
@@ -347,6 +414,8 @@ function draw(){const vw=cv.width,vh=cv.height,m=G.me;
  cx.textAlign='left';cx.font='bold 16px system-ui';
  const info=m.alive?`Lives: ${'♥'.repeat(Math.max(0,m.lives))}   Kills: ${m.score}`:`Respawning in ${Math.ceil(m.rt)}s…   Kills: ${m.score}`;
  cx.strokeText(info,12,26);cx.fillText(info,12,26);
+ const net=isHost?'':directUp()?'⚡ Direct':'☁️ Via Firebase';
+ if(net){cx.strokeText(net,12,vh-12);cx.fillText(net,12,vh-12)}
  const have=[m.hid&&'👻 Invisible',m.big&&'💣 Big bullet ready',m.armor>0&&'🛡️ Armor x'+m.armor,m.fast&&'⚡ Speed',m.see&&'👁️ Radar',m.boomT>0&&'💥 SASABOG! '+Math.ceil(m.boomT)].filter(Boolean).join('   ');
  if(m.alive&&have){cx.strokeText(have,12,48);cx.fillText(have,12,48)}
  const top=G.tanks.filter(t=>!t.gone).sort((a,b)=>b.score-a.score).slice(0,5);cx.textAlign='right';
@@ -360,6 +429,7 @@ requestAnimationFrame(loop);
 // The host simulates on a worker timer, so the game keeps running when the host's tab is in the background.
 let tickAt=Date.now();
 const tick=()=>{const now=Date.now();
+ netTick();
  if(hostGone&&now-hostGone>HOST_GRACE){hostGone=now;claimHost()}let left=Math.min(1,(now-tickAt)/1000);tickAt=now;
  while(left>0){const d=Math.min(.05,left);left-=d;hostTick(d)}};
 if(typeof Worker!='undefined')new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),33)']))).onmessage=tick;
