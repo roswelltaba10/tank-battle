@@ -146,6 +146,12 @@ function ai(t,dt){let tg=null,d=1e9;for(const o of G.tanks)if(o!==t&&o.alive){co
  if(!tg)return{};let df=Math.atan2(tg.y-t.y,tg.x-t.x)-t.a;df=Math.atan2(Math.sin(df),Math.cos(df));
  return{l:df<-.08,r:df>.08,f:Math.abs(df)<1&&d>160,s:Math.abs(df)<.15&&d<560}}
 
+// ---- movement ----
+function move(t,I,dt){if(I.l)t.a-=3*dt;if(I.r)t.a+=3*dt;
+ const sp=(I.f?1:I.b?-.6:0)*170*dt;
+ if(sp){const nx=t.x+Math.cos(t.a)*sp,ny=t.y+Math.sin(t.a)*sp;
+  if(free(nx,t.y,22)&&nx>22&&nx<G.W-22)t.x=nx;if(free(t.x,ny,22)&&ny>22&&ny<G.H-22)t.y=ny}}
+
 // ---- simulation (host only) ----
 const boom=(x,y,n)=>{for(let i=0;i<n;i++){const a=Math.random()*6.28,s=40+Math.random()*160;G.fx.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:.5})}};
 function hit(t,o){t.lives--;boom(t.x,t.y,8);if(t.lives<=0){t.alive=false;t.deaths++;t.rt=3;o.score++;boom(t.x,t.y,26)}}
@@ -158,10 +164,7 @@ function upd(dt){G.t+=dt;if(G.t>=G.dur)return hostEnd();
   if(!t.alive){t.rt-=dt;if(t.rt<=0)place(t);continue}
   t.cd-=dt;t.inv-=dt;
   const I=t.bot?ai(t,dt):unbits(t.u===uid?bits():inputs[t.u]|0);
-  if(I.l)t.a-=3*dt;if(I.r)t.a+=3*dt;
-  const sp=(I.f?1:I.b?-.6:0)*170*dt;
-  if(sp){const nx=t.x+Math.cos(t.a)*sp,ny=t.y+Math.sin(t.a)*sp;
-   if(free(nx,t.y,22)&&nx>22&&nx<G.W-22)t.x=nx;if(free(t.x,ny,22)&&ny>22&&ny<G.H-22)t.y=ny}
+  move(t,I,dt);
   if(I.s&&t.cd<=0){t.cd=.55;G.bullets.push({x:t.x+Math.cos(t.a)*34,y:t.y+Math.sin(t.a)*34,vx:Math.cos(t.a)*520,vy:Math.sin(t.a)*520,o:t,l:1.3})}
  }
  for(let i=G.bullets.length-1;i>=0;i--){const b=G.bullets[i];b.x+=b.vx*dt;b.y+=b.vy*dt;b.l-=dt;
@@ -170,18 +173,30 @@ function upd(dt){G.t+=dt;if(G.t>=G.dur)return hostEnd();
   if(dead){boom(b.x,b.y,5);G.bullets.splice(i,1)}}
 }
 function hostTick(dt){if(!G||!isHost||G.over)return;upd(dt);if(G.over)return;
- sendT+=dt;if(sendT>=.1){sendT=0;sendSnap()}}
+ sendT+=dt;if(sendT>=(G.tanks.length<=12?.066:.1)){sendT=0;sendSnap()}}
 
 // ---- guest: apply snapshot ----
 function applySnap(){if(!G||isHost||!snapData||snapData.id!==G.id)return;const s=snapData;G.t=s.t;
  s.k.forEach((v,i)=>{const t=G.tanks[i];if(!t)return;const[x,y,a,lives,fl,score,deaths,rt]=v,alive=!!(fl&1);
   if(t.alive&&(lives<t.lives||!alive))boom(t.tx,t.ty,alive?8:26);
-  if(!t.alive||!alive||Math.hypot(x-t.x,y-t.y)>200){t.x=x;t.y=y;t.a=a/100}
+  if(!t.alive||!alive||Math.hypot(x-t.x,y-t.y)>200){t.x=x;t.y=y;t.a=a/100;t.path=[]}
   Object.assign(t,{tx:x,ty:y,ta:a/100,lives,alive,inv:fl&2?1:0,gone:!!(fl&4),score,deaths,rt})});
  G.bullets=(s.b||[]).map(([x,y,vx,vy])=>({x,y,vx,vy}))}
 function smooth(dt){const k=Math.min(1,dt*14);G.t+=dt;
- for(const t of G.tanks){if(!t.alive)continue;t.x+=(t.tx-t.x)*k;t.y+=(t.ty-t.y)*k;t.a+=Math.atan2(Math.sin(t.ta-t.a),Math.cos(t.ta-t.a))*k}
+ for(const t of G.tanks){if(!t.alive)continue;if(t===G.me){predict(t,dt);continue}t.x+=(t.tx-t.x)*k;t.y+=(t.ty-t.y)*k;t.a+=Math.atan2(Math.sin(t.ta-t.a),Math.cos(t.ta-t.a))*k}
  for(const b of G.bullets){b.x+=b.vx*dt;b.y+=b.vy*dt}}
+
+// The host's position for my tank is old news (network delay). As long as it lies on the path
+// I drove in the last second, nothing is wrong; otherwise slide toward what the host says.
+function predict(t,dt){const I=unbits(bits());move(t,I,dt);
+ const h=t.path||(t.path=[]);h.push([G.t,t.x,t.y,t.a]);while(h.length>1&&h[0][0]<G.t-1)h.shift();
+ const turn=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+ let best=h[h.length-1],d=1e9;
+ for(const p of h){const e=Math.hypot(t.tx-p[1],t.ty-p[2])+40*Math.abs(turn(t.ta,p[3]));if(e<d){d=e;best=p}}
+ const dx=t.tx-best[1],dy=t.ty-best[2],da=turn(t.ta,best[3]),off=Math.hypot(dx,dy);
+ if(off>150){t.x=t.tx;t.y=t.ty;t.a=t.ta;t.path=[];return}
+ const k=Math.min(1,dt*5),kx=off>6?dx*k:0,ky=off>6?dy*k:0,ka=Math.abs(da)>.08?da*k:0;
+ t.x+=kx;t.y+=ky;t.a+=ka;for(const p of h){p[1]+=kx;p[2]+=ky;p[3]+=ka}}
 
 // ---- screens ----
 function show(id){for(const s of['welcome','lobby','results'])$(s).classList.toggle('hide',s!==id);
