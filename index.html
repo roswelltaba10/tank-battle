@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Mini Tank Battle</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;background:#33691e;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -130,6 +130,10 @@ function sendInput(){if(!G||isHost||G.over)return;sendBeat();let v=bits();
 
 const fail=e=>{$('err').textContent='Error: '+(e&&e.message||e);console.error(e)};
 
+// iPhone Safari ignores user-scalable=no, so block pinch and double-tap zoom here
+['gesturestart','gesturechange','gestureend','dblclick'].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault(),{passive:false}));
+document.addEventListener('touchmove',e=>{if(e.touches.length>1||(G&&!G.over))e.preventDefault()},{passive:false});
+cv.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
 // no copy / cut / paste / long-press menu
 ['copy','cut','paste','contextmenu','dragstart','drop','selectstart'].forEach(ev=>document.addEventListener(ev,e=>{
  if(ev==='selectstart'&&e.target.tagName==='INPUT')return;e.preventDefault()}));
