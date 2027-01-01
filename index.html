@@ -203,6 +203,9 @@ function items(dt){G.drop-=dt;if(G.drop<=0){G.drop=4;if(G.items.length<MAX_ITEMS
   if(t){give(t,p.k);G.items.splice(i,1)}}}
 
 // ---- movement ----
+// tanks are solid: a step is refused if it brings me closer to a tank I would overlap (moving away is allowed)
+const TANK_GAP=44;
+const bumps=(t,x,y)=>G.tanks.some(o=>{if(o===t||!o.alive)return false;const d=Math.hypot(o.x-x,o.y-y);return d<TANK_GAP&&d<Math.hypot(o.x-t.x,o.y-t.y)});
 // With a mouse (I.aim set) the tank faces the cursor: W/S forward and back, A/D sideways.
 // Without one (phone, keyboard only) A/D turn the tank.
 function move(t,I,dt){const sp=(t.fast?270:170)*dt;let dx=0,dy=0;
@@ -210,7 +213,15 @@ function move(t,I,dt){const sp=(t.fast?270:170)*dt;let dx=0,dy=0;
   dx=(c*f-q*side)/n*sp;dy=(q*f+c*side)/n*sp}
  else{if(I.l)t.a-=3*dt;if(I.r)t.a+=3*dt;const v=(I.f?1:I.b?-.6:0)*sp;dx=Math.cos(t.a)*v;dy=Math.sin(t.a)*v}
  if(dx||dy){const nx=t.x+dx,ny=t.y+dy;
-  if(free(nx,t.y,22)&&nx>22&&nx<G.W-22)t.x=nx;if(free(t.x,ny,22)&&ny>22&&ny<G.H-22)t.y=ny}}
+  if(free(nx,t.y,22)&&nx>22&&nx<G.W-22&&!bumps(t,nx,t.y))t.x=nx;if(free(t.x,ny,22)&&ny>22&&ny<G.H-22&&!bumps(t,t.x,ny))t.y=ny}}
+
+// ---- aim guide: where a straight shot from my tank would go. It never bends the bullet ----
+function aimLine(t){const c=Math.cos(t.a),q=Math.sin(t.a),r=t.big?38:26;let x=t.x,y=t.y;
+ for(let d=34;d<=710;d+=6){x=t.x+c*d;y=t.y+q*d;
+  if(x<0||y<0||x>G.W||y>G.H||!free(x,y,3))break;
+  const o=G.tanks.find(o=>o!==t&&o.alive&&o.inv<=0&&(!o.hid||t.see)&&Math.hypot(o.x-x,o.y-y)<r);
+  if(o)return{x,y,hit:o}}
+ return{x,y,hit:null}}
 
 // ---- simulation (host only) ----
 const boom=(x,y,n)=>{for(let i=0;i<n;i++){const a=Math.random()*6.28,s=40+Math.random()*160;G.fx.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:.5})}};
@@ -414,9 +425,9 @@ async function init(){
 }
 
 // ---- rendering ----
-const VIEW_R=250; // fog of war: how far my tank can see
+const VIEW_R=250; // mini map: how far my tank can see
 function draw(){const vw=cv.width,vh=cv.height,m=G.me;
- const seen=(o,pad=0)=>Math.hypot(o.x-m.x,o.y-m.y)<=VIEW_R+pad;
+ const seen=o=>Math.hypot(o.x-m.x,o.y-m.y)<=VIEW_R;
  cx.fillStyle='#33691e';cx.fillRect(0,0,vw,vh);cx.save();
  const ox=G.W<=vw?(vw-G.W)/2:-Math.max(0,Math.min(m.x-vw/2,G.W-vw)),oy=G.H<=vh?(vh-G.H)/2:-Math.max(0,Math.min(m.y-vh/2,G.H-vh));
  cx.translate(ox,oy);G.cam={x:ox,y:oy};
@@ -425,10 +436,9 @@ function draw(){const vw=cv.width,vh=cv.height,m=G.me;
  cx.strokeStyle='#33691e';cx.lineWidth=8;cx.strokeRect(0,0,G.W,G.H);
  for(const w of G.walls){cx.fillStyle='#8d6e63';cx.fillRect(w.x,w.y,w.w,w.h);cx.strokeStyle='#4e342e';cx.lineWidth=4;cx.strokeRect(w.x,w.y,w.w,w.h)}
  cx.textAlign='center';
- for(const p of G.items){if(!seen(p))continue;const s=SKILL[p.k];cx.fillStyle=s.color;cx.beginPath();cx.arc(p.x,p.y,18+Math.sin(G.t*5)*2,0,7);cx.fill();
+ for(const p of G.items){const s=SKILL[p.k];cx.fillStyle=s.color;cx.beginPath();cx.arc(p.x,p.y,18+Math.sin(G.t*5)*2,0,7);cx.fill();
   cx.strokeStyle='#0008';cx.lineWidth=3;cx.stroke();cx.fillStyle='#000';cx.font='20px system-ui';cx.fillText(s.icon,p.x,p.y+7)}
  for(const t of G.tanks){if(!t.alive||(t.hid&&t!==m&&!m.see&&!(t.boomT>0)))continue;
-  if(t!==m&&!seen(t,t.boomT>0?BLAST_R:0))continue;
   if(t.boomT>0){cx.fillStyle=Math.floor(G.t*6)%2?'#ff174455':'#ff174422';cx.beginPath();cx.arc(t.x,t.y,BLAST_R,0,7);cx.fill();
    cx.textAlign='center';cx.font='bold 30px system-ui';cx.fillStyle='#fff';cx.fillText(Math.ceil(t.boomT),t.x,t.y+50)}
   cx.globalAlpha=t.hid?.35:t.inv>0&&Math.floor(G.t*10)%2?.4:1;
@@ -440,12 +450,14 @@ function draw(){const vw=cv.width,vh=cv.height,m=G.me;
   cx.restore();cx.globalAlpha=1;
   cx.textAlign='center';cx.font='bold 13px system-ui';cx.fillStyle=t===m?'#ffeb3b':'#fff';cx.strokeStyle='#0008';cx.lineWidth=3;
   cx.strokeText(t.name,t.x,t.y-38);cx.fillText(t.name,t.x,t.y-38);cx.fillStyle='#ff1744';cx.fillText('♥'.repeat(Math.max(0,t.lives))+(t.big?' 💣':'')+(t.fast?' ⚡':''),t.x,t.y-27)}
- cx.fillStyle='#212121';for(const b of G.bullets){if(!seen(b))continue;cx.beginPath();cx.arc(b.x,b.y,b.big?13:4,0,7);cx.fill()}
- for(const q of G.blasts){if(!seen(q,BLAST_R))continue;cx.strokeStyle='#ffab00';cx.lineWidth=12;cx.globalAlpha=Math.max(0,q.l/.6);cx.beginPath();cx.arc(q.x,q.y,BLAST_R*(1-q.l/.6),0,7);cx.stroke()}
- for(const p of G.fx){if(!seen(p))continue;cx.globalAlpha=Math.max(0,p.l*2);cx.fillStyle='#ffb300';cx.fillRect(p.x-3,p.y-3,6,6)}cx.globalAlpha=1;
- const fog=cx.createRadialGradient(m.x,m.y,VIEW_R-60,m.x,m.y,VIEW_R);
- fog.addColorStop(0,'rgba(0,0,0,0)');fog.addColorStop(1,'rgba(0,0,0,.65)');
- cx.fillStyle=fog;cx.fillRect(-ox,-oy,vw,vh);cx.restore();
+ if(m.alive){const g=aimLine(m),c=Math.cos(m.a),q=Math.sin(m.a);
+  cx.strokeStyle=g.hit?'#ff1744':'#ffffffaa';cx.lineWidth=g.hit?3:2;cx.setLineDash([10,8]);
+  cx.beginPath();cx.moveTo(m.x+c*38,m.y+q*38);cx.lineTo(g.x,g.y);cx.stroke();cx.setLineDash([]);
+  if(g.hit){cx.beginPath();cx.arc(g.hit.x,g.hit.y,34,0,7);cx.stroke()}}
+ cx.fillStyle='#212121';for(const b of G.bullets){cx.beginPath();cx.arc(b.x,b.y,b.big?13:4,0,7);cx.fill()}
+ for(const q of G.blasts){cx.strokeStyle='#ffab00';cx.lineWidth=12;cx.globalAlpha=Math.max(0,q.l/.6);cx.beginPath();cx.arc(q.x,q.y,BLAST_R*(1-q.l/.6),0,7);cx.stroke()}
+ for(const p of G.fx){cx.globalAlpha=Math.max(0,p.l*2);cx.fillStyle='#ffb300';cx.fillRect(p.x-3,p.y-3,6,6)}cx.globalAlpha=1;
+ cx.restore();
  // HUD
  const rem=Math.max(0,Math.ceil(G.dur-G.t)),mm=String(Math.floor(rem/60)).padStart(2,'0'),ss=String(rem%60).padStart(2,'0');
  cx.textAlign='center';cx.font='bold 28px system-ui';cx.fillStyle='#fff';cx.strokeStyle='#0008';cx.lineWidth=4;
